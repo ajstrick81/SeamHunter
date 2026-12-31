@@ -11,7 +11,7 @@ ANDROID_ATTRS = {
     0x010104EA: "extractNativeLibs", 0x01010527: "networkSecurityConfig",
     0x0101000F: "debuggable", 0x010104EC: "usesCleartextTraffic", 0x01010280: "allowBackup",
     0x01010024: "value", 0x01010025: "resource", 0x01010000: "theme", 0x01010001: "label",
-    0x01010002: "icon",
+    0x01010002: "icon", 0x01010006: "permission", 0x01010007: "readPermission", 0x01010008: "writePermission",
 }
 
 TYPE_REFERENCE, TYPE_STRING, TYPE_FLOAT = 0x01, 0x03, 0x04

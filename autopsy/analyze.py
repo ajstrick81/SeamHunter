@@ -47,6 +47,45 @@ def split_params_(params):
     return split_params(params) if params else []
 
 
+def _guard(kind: str, attrs: dict, app_attrs: dict) -> str | None:
+    """The permission another app needs to reach a component (None: none declared)."""
+    base = attrs.get("permission") or (None if kind == "activity-alias" else app_attrs.get("permission"))
+    if kind == "provider":
+        read, write = attrs.get("readPermission") or base, attrs.get("writePermission") or base
+        if read != write:
+            return f"read={read or 'none'} write={write or 'none'}"
+        base = read
+    return str(base) if base else None
+
+
+def exported_components(comps: list[dict], res, package: str | None) -> list[dict]:
+    """Every component other apps can reach, for build-to-build comparison (not capped, unlike `exported`).
+
+    `exported` may be a literal, a @bool resource, or absent; when absent an intent filter implies it
+    (the platform rule before targetSdk 31, where declaring it became mandatory)."""
+    out = {}
+    for c in comps:
+        name, exp = c.get("name"), c.get("exported")
+        if not name:
+            continue
+        if isinstance(exp, str) and exp.startswith("@0x"):
+            exp = res.values.get(int(exp[1:], 16)) if res else None
+            if exp is None:
+                continue  # unresolvable reference: unknown, so not claimed either way
+        elif isinstance(exp, str):
+            exp = exp.strip().lower() == "true"
+        implied = exp is None
+        if not (c.get("has_filter") if implied else exp):
+            continue
+        name = str(name)
+        if package and "." not in name:
+            name = f"{package}.{name}"
+        elif package and name.startswith("."):
+            name = package + name
+        out[(c["kind"], name)] = {"kind": c["kind"], "name": name, "guard": c.get("guard"), "implied": implied}
+    return [out[k] for k in sorted(out)]
+
+
 def java_method_excerpt(src: str, name: str, nparams: int, max_lines=60) -> str | None:
     """Pull one method out of jadx output by name (+ arity when overloaded)."""
     if name in ("<init>", "<clinit>"):
@@ -341,6 +380,8 @@ class Autopsy:
                 cats = [n["attrs"].get("name") for n in walk(c, "category")]
                 actions = [n["attrs"].get("name") for n in walk(c, "action")]
                 comps.append({"kind": kind, "name": ca.get("name"), "exported": ca.get("exported"),
+                              "guard": _guard(kind, ca, app.get("attrs", {})),
+                              "has_filter": next(walk(c, "intent-filter"), None) is not None,
                               "leanback": "android.intent.category.LEANBACK_LAUNCHER" in cats,
                               "launcher": "android.intent.category.LAUNCHER" in cats,
                               "actions": actions[:6]})
@@ -373,7 +414,8 @@ class Autopsy:
             "components": {k: sum(1 for c in comps if c["kind"] == k) for k in ("activity", "service", "receiver", "provider")},
             "launchers": [c["name"] for c in comps if c["leanback"] or c["launcher"]],
             "exported": [c["name"] for c in comps if c["exported"] is True][:40],
-            "ad_components": ad_comps[:30],
+            "exported_components": exported_components(comps, self.res, pkg),
+            "ad_components": [{k: v for k, v in c.items() if k not in ("guard", "has_filter")} for c in ad_comps[:30]],
             "meta_data": {k: v for k, v in meta.items()
                           if re.search(r"(?i)ads?|ima|cast|google|firebase|split|vending|freewheel|amazon|appsflyer|"
                                        r"adjust|braze|facebook|onetrust|nielsen|conviva", k)},

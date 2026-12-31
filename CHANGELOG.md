@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — MCP server and manifest changes
+Both ideas were inspired by [ApkSpy](https://github.com/andreiminca/apkspy) by Andrei Minca; the code
+here is SeamHunter's own.
+
+- **`seamhunter mcp`** (`autopsy/mcp.py`): a read-only MCP server over stdio, so Claude can query
+  finished scans. Twelve tools: `list_scans`, `read_report`, `seams`, `search`, `method`, `callers`,
+  `strings`, `fields`, `class`, `subclasses`, `fingerprint`, `compare`. Speaks the stateless 2026-07-28
+  protocol and the older `initialize` handshake. No new dependencies. Scans are addressed by label, so
+  a client cannot reach outside the folders it was given.
+- **Manifest changes in `diff`** and the GUI's Compare page: permissions, features and exported
+  components added or removed, changes to the permission guarding an exported component, SDK levels,
+  and flags such as `allowBackup`, cleartext traffic and certificate pins. Older scans still compare;
+  re-scan both builds to include component permissions. If a manifest could not be read completely the
+  report says so instead of listing false removals.
+- `diff` now closes both scans' indexes, which could block re-scanning or deleting them on Windows.
+- The test suite now runs on GitHub for Linux and Windows, on every pull request.
+
 ## Unreleased — analyst-ready synthesis layer
 Turns the flat evidence into a connected, decision-ready profile without changing what SeamHunter
 detects. No network, still analysis-only.
