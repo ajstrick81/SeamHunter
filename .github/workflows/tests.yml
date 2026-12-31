@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]  # newer Ubuntu images have no Python 3.9
         python: ["3.9", "3.13"]  # the oldest supported version and a current one
     steps:
       - uses: actions/checkout@v7
