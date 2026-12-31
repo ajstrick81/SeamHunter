@@ -162,6 +162,15 @@ def cmd_gui(a):
     run(port=a.port, window=not a.no_window)
 
 
+def cmd_mcp(a):
+    from .gui import load_settings
+    from .mcp import run
+    for d in a.dirs:
+        if not os.path.isdir(d):
+            raise SystemExit(f"not a folder: {d}")
+    run(a.dirs or load_settings()["results_dirs"])
+
+
 def cmd_tools(a):
     from .tools import install, which
     if a.action == "install":
@@ -277,6 +286,11 @@ def main(argv=None):
     s.add_argument("-p", "--port", type=int, default=0, help="port on 127.0.0.1 (default: a free one)")
     s.add_argument("--no-window", action="store_true", help="just serve; open the printed URL yourself")
     s.set_defaults(fn=cmd_gui)
+
+    s = sub.add_parser("mcp", help="read-only MCP server (stdio) so Claude can query your scans")
+    s.add_argument("dirs", nargs="*", metavar="dir",
+                   help="scan folders, or folders that hold scans (default: the GUI's results folders)")
+    s.set_defaults(fn=cmd_mcp)
 
     s = sub.add_parser("report", help="re-render report.md/html from report.json")
     s.add_argument("out")
