@@ -87,12 +87,86 @@ def shapes(idx: Index):
     return out
 
 
+# application attributes whose change says something about how the build behaves or can be studied
+_APP_FLAGS = ("debuggable", "allowBackup", "usesCleartextTraffic", "extractNativeLibs", "largeHeap", "isGame")
+_NSC_KEYS = (("pins", "certificate pins"), ("user_certs_trusted", "user certificates trusted"),
+             ("base_cleartext", "cleartext allowed by network config"))
+_EXPORTED_CAP = 40  # scans made before `exported_components` existed kept only this many names
+
+
+def _manifest_incomplete(rep) -> bool:
+    return any(e.get("stage") == "manifest" for e in rep.get("errors") or []) or any(
+        "AndroidManifest.xml is malformed" in str(w) for w in rep.get("warnings") or [])
+
+
+def manifest_changes(orep: dict, nrep: dict) -> dict:
+    """What the new build's manifest adds, drops or reconfigures compared with the old one."""
+    om, nm = orep.get("manifest") or {}, nrep.get("manifest") or {}
+    r = {"permissions_added": [], "permissions_removed": [], "features_added": [], "features_removed": [],
+         "exported_added": [], "exported_removed": [], "exported_changed": [], "settings": [], "notes": [], "compared": True}
+    bad = [side for side, rep in (("old", orep), ("new", nrep)) if _manifest_incomplete(rep)]
+    if bad:  # half a manifest would show up as "everything was removed"
+        r["compared"] = False
+        r["notes"].append(f"not compared: the {' and '.join(bad)} build's manifest could not be read completely")
+        return r
+
+    for key in ("permissions", "features"):
+        o, n = ({x for x in m.get(key) or [] if x} for m in (om, nm))
+        r[f"{key}_added"], r[f"{key}_removed"] = sorted(n - o), sorted(o - n)
+
+    if "exported_components" in om and "exported_components" in nm:
+        o, n = ({(c["kind"], c["name"]): c for c in m["exported_components"]} for m in (om, nm))
+        r["exported_added"] = [n[k] for k in sorted(n.keys() - o.keys())]
+        r["exported_removed"] = [o[k] for k in sorted(o.keys() - n.keys())]
+        r["exported_changed"] = [{"kind": k[0], "name": k[1], "old": o[k]["guard"], "new": n[k]["guard"]}
+                                 for k in sorted(o.keys() & n.keys()) if o[k]["guard"] != n[k]["guard"]]
+    else:
+        on, nn = ([c["name"] for c in m["exported_components"] if not c["implied"]] if "exported_components" in m
+                  else m.get("exported") or [] for m in (om, nm))
+        if any("exported_components" not in m and len(m.get("exported") or []) >= _EXPORTED_CAP for m in (om, nm)):
+            r["notes"].append("exported components not compared: a scan is from an older SeamHunter that kept only "
+                              f"the first {_EXPORTED_CAP}; re-scan both builds")
+        else:
+            row = lambda name: {"kind": "component", "name": name, "guard": None, "implied": False}  # noqa: E731
+            r["exported_added"] = [row(x) for x in sorted(set(nn) - set(on))]
+            r["exported_removed"] = [row(x) for x in sorted(set(on) - set(nn))]
+            r["notes"].append("a scan is from an older SeamHunter: only components explicitly marked exported were "
+                              "compared, without their permissions; re-scan both builds for the full comparison")
+
+    def setting(label, a, b):
+        if a != b:
+            r["settings"].append({"setting": label, "old": a, "new": b})
+
+    setting("minSdk", om.get("minSdk"), nm.get("minSdk"))
+    setting("targetSdk", om.get("targetSdk"), nm.get("targetSdk"))
+    oa, na = om.get("application") or {}, nm.get("application") or {}
+    for k in _APP_FLAGS:
+        setting(k, oa.get(k), na.get(k))
+    # the config's resource id moves every build, so compare what it says rather than where it is
+    ons, nns = om.get("network_security_config"), nm.get("network_security_config")
+    setting("network security config", bool(ons), bool(nns))
+    if ons and nns:
+        for k, label in _NSC_KEYS:
+            setting(label, ons.get(k), nns.get(k))
+    return r
+
+
 def diff(old_path, new_path) -> dict:
     oi, orep = _load(old_path)
-    ni, nrep = _load(new_path)
+    try:
+        ni, nrep = _load(new_path)
+        try:
+            return _compare(oi, orep, ni, nrep)
+        finally:
+            ni.close()
+    finally:
+        oi.close()  # an open index blocks re-scanning or deleting that scan on Windows
+
+
+def _compare(oi, orep, ni, nrep) -> dict:
     d = {"old": {"version": orep["manifest"].get("versionName"), "code": orep["manifest"].get("versionCode")},
          "new": {"version": nrep["manifest"].get("versionName"), "code": nrep["manifest"].get("versionCode")},
-         "package": nrep["manifest"].get("package")}
+         "package": nrep["manifest"].get("package"), "manifest": manifest_changes(orep, nrep)}
     # SDKs
     os_ = {s["sdk"]: s for s in orep["sdks"]}
     ns_ = {s["sdk"]: s for s in nrep["sdks"]}
@@ -289,6 +363,35 @@ def _added_classes(oi, ni):
     return [r[0] for r in ni.q("SELECT name FROM classes") if r[0] not in have]
 
 
+def _render_manifest(m: dict, cap=40) -> list[str]:
+    def comp(c):
+        extra = f" (needs `{c['guard']}`)" if c.get("guard") else ""
+        return f"{c['kind']} `{c['name']}`{extra}"
+
+    def val(v):
+        return "not set" if v is None else {True: "yes", False: "no"}.get(v, v) if isinstance(v, bool) else v
+
+    L = []
+    for key, sign, label, fmt in (
+            ("permissions_added", "+", "permission", lambda p: f"`{p}`"),
+            ("permissions_removed", "−", "permission", lambda p: f"`{p}`"),
+            ("exported_added", "+", "exported", comp), ("exported_removed", "−", "exported", comp),
+            ("features_added", "+", "feature", lambda p: f"`{p}`"),
+            ("features_removed", "−", "feature", lambda p: f"`{p}`")):
+        L += [f"- {sign} {label} {fmt(x)}" for x in m[key][:cap]]
+        if len(m[key]) > cap:
+            L.append(f"- {sign} … {len(m[key]) - cap} more {label} entries")
+    L += [f"- exported {c['kind']} `{c['name']}`: required permission {c['old'] or 'none'} → {c['new'] or 'none'}"
+          for c in m["exported_changed"][:cap]]
+    if len(m["exported_changed"]) > cap:
+        L.append(f"- … {len(m['exported_changed']) - cap} more exported components with a changed permission")
+    L += [f"- {s['setting']}: {val(s['old'])} → {val(s['new'])}" for s in m["settings"]]
+    if not L and m["compared"]:
+        L.append("- none found")
+    L += [f"- _{n}_" for n in m["notes"]]
+    return ["## Manifest changes"] + L + [""]
+
+
 def render(d: dict) -> str:
     L = [f"# Build diff: {d['package']} {d['old']['version']} → {d['new']['version']}", ""]
     c = d["classes"]
@@ -321,6 +424,7 @@ def render(d: dict) -> str:
     same = sum(1 for m in d["seam_moves"] if m["status"] == "same")
     L.append(f"- ({same} unchanged)")
     L.append("")
+    L += _render_manifest(d["manifest"])
     for key, title in (("sdks_added", "SDKs added"), ("sdks_removed", "SDKs removed")):
         if d[key]:
             L.append(f"**{title}:** " + ", ".join(s["sdk"] for s in d[key]))

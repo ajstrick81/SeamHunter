@@ -777,7 +777,7 @@ VIEWS.compare = async (main, r) => {
   const opt = sel => scans.map(s => `<option value="${esc(s.dir)}" ${s.dir === sel ? 'selected' : ''}>${esc(displayName(s))} · v${esc(s.version)}${s.code ? ' · ' + esc(s.code) : ''}${s.kind !== 'apkm' ? ' — ' + esc(prettyFile(s.input)) : ''}</option>`).join('');
   main.innerHTML = `<div class="page fadein">
     <div class="head"><div class="grow"><div class="eyebrow">Old build → new build</div><h1>Compare</h1>
-      <p class="sub">R8 renames, where each seam went, drifted fingerprints, new ad strings and hosts. Same build twice (stock vs patched) shows every changed method body.</p></div></div>
+      <p class="sub">R8 renames, where each seam went, drifted fingerprints, manifest changes, new ad strings and hosts. Same build twice (stock vs patched) shows every changed method body.</p></div></div>
     <div class="card pad"><div class="row">
       <select class="input" id="ca" style="flex:1"><option value="">Old build…</option>${opt(a)}</select>
       <span style="color:var(--cyan)">${I.compare.replace('<svg', '<svg style="width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8"')}</span>
