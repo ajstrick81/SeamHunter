@@ -15,6 +15,7 @@ here is SeamHunter's own.
   re-scan both builds to include component permissions. If a manifest could not be read completely the
   report says so instead of listing false removals.
 - `diff` now closes both scans' indexes, which could block re-scanning or deleting them on Windows.
+- The test suite now runs on GitHub for Linux and Windows, on every pull request.
 
 ## Unreleased — analyst-ready synthesis layer
 Turns the flat evidence into a connected, decision-ready profile without changing what SeamHunter
